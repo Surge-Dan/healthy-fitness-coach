@@ -53,6 +53,18 @@ test('trend analysis exposes dated main-exercise performance without inventing v
   ]);
 });
 
+test('trend ranking uses Chinese collation for same-day ties', () => {
+  const records = [
+    { record_date: '2026-08-01', title: '三头训练', volume: 400 },
+    { record_date: '2026-08-01', title: '背部训练', volume: 1800 }
+  ];
+  for (const input of [records, [...records].reverse()]) {
+    const result = analyzeTrainingRange({ records: input });
+    assert.equal(result.exercise_performance_exercise, '背部训练');
+    assert.deepEqual(result.exercise_frequency.map(({ name }) => name), ['背部训练', '三头训练']);
+  }
+});
+
 test('official workout order and timestamps do not change movement or aerobic metrics', () => {
   const dates = ['2026-08-01', '2026-08-02'];
   const records = parseTrainingRecords([
@@ -72,7 +84,7 @@ test('official workout order and timestamps do not change movement or aerobic me
 test('a performance curve keeps workload and load as separate metrics', () => {
   const result = analyzeTrainingRange({ records: [
     { record_date: '2026-08-01', title: 'Press', weight: '60kg', sets: 2 },
-    { record_date: '2026-08-02', title: 'Press', volume: 1200, sets: 2 }
+    { record_date: '2026-08-01', title: 'Press', volume: 1200, sets: 2 }
   ] });
   assert.equal(result.exercise_performance.length, 1);
   assert.equal(result.exercise_performance[0].value_type, result.exercise_performance_value_type);

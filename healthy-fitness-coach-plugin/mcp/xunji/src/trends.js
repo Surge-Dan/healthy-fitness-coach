@@ -5,6 +5,7 @@ const { extractTrainingDNA, validDate } = require('./training-dna.js');
 const { buildTrainingGuidance } = require('./training-guidance.js');
 const { summarizeTrainingRange } = require('./training-summary.js');
 const { trainingExerciseGroups } = require('./parser.js');
+const compareExerciseNames = new Intl.Collator('zh-CN').compare;
 
 function parseDate(value) {
   const normalized = validDate(value);
@@ -68,7 +69,8 @@ function analyzeTrainingRange(input = {}, { summaryOnly = false } = {}) {
   let parseWarnings = 0;
   const addPerformance = (name, label, value, value_type) => {
     const key = JSON.stringify([name, value_type]);
-    const series = performance.get(key) || { name, values: [] };
+    const series = performance.get(key) || { name, last_date: label, values: [] };
+    if (label > series.last_date) series.last_date = label;
     series.values.push({ label, value, exercise: name, value_type });
     performance.set(key, series);
   };
@@ -128,11 +130,11 @@ function analyzeTrainingRange(input = {}, { summaryOnly = false } = {}) {
       record_count: bucket.record_count,
       estimated_volume: bucket.volume
     }));
-  const exercise_frequency = [...exercises.values()].sort((a, b) => b.count - a.count || b.last_date.localeCompare(a.last_date) || a.name.localeCompare(b.name));
+  const exercise_frequency = [...exercises.values()].sort((a, b) => b.count - a.count || b.last_date.localeCompare(a.last_date) || compareExerciseNames(a.name, b.name));
   const daily = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date));
   const mainPerformance = [...performance.values()]
-    .sort((a, b) => b.values.length - a.values.length || a.name.localeCompare(b.name)
-      || a.values[0].value_type.localeCompare(b.values[0].value_type))[0];
+    .sort((a, b) => b.values.length - a.values.length || b.last_date.localeCompare(a.last_date)
+      || compareExerciseNames(a.name, b.name) || a.values[0].value_type.localeCompare(b.values[0].value_type, 'en'))[0];
   const exercise_performance = mainPerformance
     ? mainPerformance.values.sort((a, b) => a.label.localeCompare(b.label))
     : [];
