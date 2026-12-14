@@ -22,8 +22,8 @@
 
 - `xunji_get_training_day`：读取一个日期，优先使用本地缓存。
 - `xunji_get_training_range`：读取最小必要日期范围，返回成功日期、缺失日期、缓存/网络来源和原始记录 ID。
-- `xunji_get_training_trends`：读取范围并返回结构化趋势与本地自包含 HTML 面板内容。
-- `xunji_extract_training_dna`：读取缓存训练范围并先生成标准复盘 facts + decision，再消费它们分别分析阻力与有氧反应，生成带证据范围和置信度的训练DNA，并在本机按账号指纹保存版本与变更记录；原始训练行不得绕过复盘层直接成为默认DNA证据。
+- `xunji_get_training_trends`：一般分析传 `detail: "summary"`，获得事实、建议、日期覆盖与新鲜度。需要原始记录或可保存的 HTML、SVG 时传 `detail: "full"`。省略时兼容旧版完整输出。
+- `xunji_extract_training_dna`：从指定训练范围生成复盘事实与决策，再分析训练反应。获得用户明确同意后才传 `persist: true`，按账号保留版本和三个最近的独立复盘窗口；相交范围会替代旧证据。比较条件和方向不一致时，保留观察。DNA 存档授权不影响普通日期缓存。
 - `xunji_preview_training_upsert`：绑定本机账号和内容，返回十分钟有效的 `preview_id`；不联网、不修改训记记录。
 - `xunji_upsert_training_records`：确认匹配预览后携带 `preview_id`，按训练 ID upsert。
 - `xunji_reconcile_training_upsert`：结果未知时读服务端核对；用户确认未写入后，凭五分钟有效的 `verification_id` 解除本地提交锁。
@@ -36,7 +36,7 @@
 
 ## 趋势模式
 
-用户请求趋势面板时调用 `xunji_get_training_trends`，再把返回的 `dashboard_html` 保存为工作区 `fitness-reports/` 下的非 PII 文件。报告必须说明：
+用户请求趋势面板时调用 `xunji_get_training_trends` 并传 `detail: "full"`，再把返回的 `dashboard_html` 保存为工作区 `fitness-reports/` 下的非 PII 文件。报告必须说明：
 
 - 日期范围与数据新鲜度；
 - 训练日数、记录数、组数、次数和可解析训练量；

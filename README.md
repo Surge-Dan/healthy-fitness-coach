@@ -149,7 +149,7 @@ Sohee Carpenter、Layne Norton、Alan Aragon、Danny Lennon/Sigma Nutrition。
 - `CURRENT_PROGRAM.md`：当前4～8周周期、动作选择、进阶规则和降级方案；
 - `DECISION_LOG.md`：每次调整的证据、假设、取舍和下一次验证条件。
 
-需要更完整的训练系统时，再按需生成动作库、训练流水账、证据台账、DNA变更日志和周复盘模板。连接训记后，Plugin可以调用`xunji_extract_training_dna`，在本机按账号指纹保存DNA版本和变更记录；没有连接器时，也可以使用手工日志完成同一套分析。所有结论都标注数据范围和事实/推断边界，不会把一次状态或缺失数据包装成“你的训练DNA”。你可以直接说：
+需要更完整的训练系统时，再按需生成动作库、训练流水账、证据台账、DNA变更日志和周复盘模板。连接训记后，Plugin可以调用`xunji_extract_training_dna`分析，取得你的同意后在本机按账号指纹保存可比较的复盘窗口和DNA版本；手工日志也可以用于复盘。结论标注数据范围、证据和未知项。你可以直接说：
 
 ```text
 建立我的训练档案和训练DNA。

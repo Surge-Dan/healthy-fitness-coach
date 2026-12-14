@@ -30,6 +30,7 @@ const COMPLETE_PROFILE = {
   goal: 'build strength',
   experience_level: 'intermediate',
   training_days_per_week: 3,
+  available_time_min: 35,
   available_equipment: ['barbell', 'bench'],
   injury_or_medical_constraints: 'none'
 };
@@ -146,7 +147,7 @@ test('asks only structural or safety-changing gaps and otherwise permits executi
     taskType: 'training_plan',
     profile: { goal: 'build strength', experience_level: 'beginner' }
   });
-  assert.deepEqual(plan.missing_fields, ['training_days_per_week', 'available_equipment', 'injury_or_medical_constraints']);
+  assert.deepEqual(plan.missing_fields, ['training_days_per_week', 'available_equipment', 'injury_or_medical_constraints', 'available_time_min']);
   assert.equal(plan.information_state, 'ask');
 
   const workout = buildWorkflowDecision({ taskType: 'today_workout', profile: {} });

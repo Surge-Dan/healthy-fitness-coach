@@ -5,6 +5,12 @@ const test = require('node:test');
 
 const { summarizeTrainingRange } = require('../references/training-summary.js');
 
+test('mixed freshness and missing date coverage are independent', () => {
+  assert.equal(summarizeTrainingRange({ training_days: 1, record_count: 1, data_freshness: 'mixed' }).data_quality.status, 'complete');
+  assert.equal(summarizeTrainingRange({ missing_dates: ['2026-12-01'] }).headline_code, 'partial_data');
+  assert.equal(summarizeTrainingRange({}).headline_code, 'no_data');
+});
+
 test('summary produces a consistent cross-domain training snapshot', () => {
   const result = summarizeTrainingRange({
     date_start: '2026-08-01', date_end: '2026-08-31', training_days: 8, record_count: 12,

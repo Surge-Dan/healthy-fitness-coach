@@ -3,6 +3,7 @@
 const { inspectSafety } = require('./safety-context.js');
 const { connectionDecision } = require('./connection-capabilities.js');
 const { planOutputAssets } = require('./output-routing.js');
+const { PROGRAM_STRUCTURE_FIELDS } = require('./program-rules.js');
 
 const SUPPORTED_TASKS = new Set([
   'knowledge_question',
@@ -22,10 +23,10 @@ const SUPPORTED_TASKS = new Set([
 const REQUIRED_FIELDS = {
   knowledge_question: [],
   safety_routing: [],
-  training_plan: ['goal', 'experience_level', 'training_days_per_week', 'available_equipment', 'injury_or_medical_constraints'],
+  training_plan: ['goal', 'experience_level', ...PROGRAM_STRUCTURE_FIELDS],
   today_workout: [],
   training_review: ['records'],
-  training_system: ['goal', 'experience_level', 'training_days_per_week', 'available_equipment', 'injury_or_medical_constraints'],
+  training_system: ['goal', 'experience_level', ...PROGRAM_STRUCTURE_FIELDS],
   xunji_connect: [],
   xunji_writeback: ['records'],
   resume_training: ['source_assets'],

@@ -42,7 +42,7 @@
 
 ## 趋势面板交付
 
-趋势模式调用 `xunji_get_training_trends`，把返回的 `dashboard_html` 保存到当前工作区 `fitness-reports/`。使用非 PII 文件名和碰撞后缀，不覆盖既有报告；没有写入工具时返回可读趋势摘要并说明未创建文件；仅明确要求源码才返回 HTML。
+趋势模式调用 `xunji_get_training_trends`，需要保存面板时传 `detail: "full"`，把返回的 `dashboard_html` 保存到当前工作区 `fitness-reports/`。使用非 PII 文件名和碰撞后缀，不覆盖既有报告；仅答复对话或宿主无法写入时传 `detail: "summary"`；仅明确要求源码才返回 HTML。
 
 ## Markdown 交付
 

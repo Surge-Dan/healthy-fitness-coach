@@ -22,8 +22,8 @@ const mutants = [
   {
     name: 'main exercise performance value',
     source: `${xunji}/trends.js`,
-    original: 'const value = weight > 0 ? weight : volume > 0 ? volume : 0;',
-    replacement: 'const value = 0;',
+    original: "if (weight > 0) addPerformance(name, recordDate, weight, 'weight_kg');",
+    replacement: "if (weight > 0) addPerformance(name, recordDate, 0, 'weight_kg');",
     observe: ({ analyzeTrainingRange }) => analyzeTrainingRange({
       dates: ['2026-08-01', '2026-08-02'],
       records: [
@@ -185,8 +185,8 @@ const mutants = [
         },
         client: { async fetchDay(date) { return { records: [`${date},id:${date},卧推,1组,60kg,8次`] }; } }
       });
-      const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01' });
-      const range = { start_date: '2026-08-01', end_date: '2026-08-02' };
+      const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01', persist: true });
+      const range = { start_date: '2026-08-01', end_date: '2026-08-02', persist: true };
       const [second, repeated] = await Promise.all([service.getTrainingDNA(range), service.getTrainingDNA(range)]);
       return [[first, second, repeated].map((result) => result.training_dna?.version), saveCount];
     },

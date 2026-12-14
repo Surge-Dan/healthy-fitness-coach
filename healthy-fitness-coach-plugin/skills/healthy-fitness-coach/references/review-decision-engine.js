@@ -159,7 +159,13 @@ function deriveReviewFacts(input = {}) {
   const validRecords = sourceRecords.filter((record) => dateValue(record?.date ?? record?.record_date));
   const incompletePoints = points.filter((point) => point.missing_fields?.length > 0);
   const sourceRecordIds = sourceRecords.map(recordId);
-  const duplicateRecordIds = [...new Set(sourceRecordIds.filter((id, index) => sourceRecordIds.indexOf(id) !== index))];
+  const seenRecordIds = new Set();
+  const repeatedRecordIds = new Set();
+  for (const id of sourceRecordIds) {
+    if (seenRecordIds.has(id)) repeatedRecordIds.add(id);
+    else seenRecordIds.add(id);
+  }
+  const duplicateRecordIds = [...repeatedRecordIds];
   const effortConflictIds = points.filter((point) => point.effort_conflict).map((point) => point.source_record_id);
   const actualMissingDates = sourceRecords.map((record, index) => dateValue(record?.date ?? record?.record_date) ? null : `record:${recordId(record, index)}`).filter(Boolean);
   const rates = extractRates(input, summary);

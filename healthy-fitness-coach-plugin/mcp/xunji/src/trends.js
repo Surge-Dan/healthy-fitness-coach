@@ -4,6 +4,7 @@ const { deriveReviewFacts, buildDecisionLogEntry } = require('../../../skills/he
 const { extractTrainingDNA, validDate } = require('./training-dna.js');
 const { buildTrainingGuidance } = require('./training-guidance.js');
 const { summarizeTrainingRange } = require('./training-summary.js');
+const { trainingExerciseGroups } = require('./parser.js');
 
 function parseDate(value) {
   const normalized = validDate(value);
@@ -48,7 +49,7 @@ function numericVolume(record) {
   return /lb|磅/i.test(String(record?.volume_unit || '')) ? value * 0.45359237 : value;
 }
 
-function analyzeTrainingRange(input = {}) {
+function analyzeTrainingRange(input = {}, { summaryOnly = false } = {}) {
   const dates = (Array.isArray(input.dates) ? input.dates : []).filter((value) => validDate(value)).sort();
   const rangeStart = dates[0];
   const rangeEnd = dates[dates.length - 1];
@@ -65,6 +66,12 @@ function analyzeTrainingRange(input = {}) {
   let totalReps = 0;
   let estimatedVolume = 0;
   let parseWarnings = 0;
+  const addPerformance = (name, label, value, value_type) => {
+    const key = JSON.stringify([name, value_type]);
+    const series = performance.get(key) || { name, values: [] };
+    series.values.push({ label, value, exercise: name, value_type });
+    performance.set(key, series);
+  };
 
   for (const record of records) {
     const recordDate = record.record_date;
@@ -94,13 +101,21 @@ function analyzeTrainingRange(input = {}) {
       current.count += 1;
       if (recordDate && recordDate > current.last_date) current.last_date = recordDate;
       exercises.set(name, current);
-      const weight = numericWeight(record.weight);
-      const volume = numericVolume(record);
-      const value = weight > 0 ? weight : volume > 0 ? volume : 0;
-      if (recordDate && value > 0) {
-        const series = performance.get(name) || { name, values: [] };
-        series.values.push({ label: recordDate, value, exercise: name, value_type: weight > 0 ? 'weight_kg' : 'volume_kg' });
-        performance.set(name, series);
+      const groups = trainingExerciseGroups(record);
+      if (groups.length) {
+        const topLoads = new Map();
+        for (const group of groups) {
+          if (!group.exercise) continue;
+          const kg = numericWeight(`${group.weight}${group.unit}`);
+          if (kg > 0) topLoads.set(group.exercise, Math.max(kg, topLoads.get(group.exercise) || 0));
+        }
+        for (const [exercise, kg] of topLoads) addPerformance(exercise, recordDate, kg, 'weight_kg');
+        if (!topLoads.size && numericVolume(record) > 0) addPerformance(name, recordDate, numericVolume(record), 'volume_kg');
+      } else {
+        const weight = numericWeight(record.weight);
+        const volume = numericVolume(record);
+        if (weight > 0) addPerformance(name, recordDate, weight, 'weight_kg');
+        else if (volume > 0) addPerformance(name, recordDate, volume, 'volume_kg');
       }
     }
   }
@@ -116,7 +131,8 @@ function analyzeTrainingRange(input = {}) {
   const exercise_frequency = [...exercises.values()].sort((a, b) => b.count - a.count || b.last_date.localeCompare(a.last_date) || a.name.localeCompare(b.name));
   const daily = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date));
   const mainPerformance = [...performance.values()]
-    .sort((a, b) => (exercises.get(b.name)?.count || 0) - (exercises.get(a.name)?.count || 0) || a.name.localeCompare(b.name))[0];
+    .sort((a, b) => b.values.length - a.values.length || a.name.localeCompare(b.name)
+      || a.values[0].value_type.localeCompare(b.values[0].value_type))[0];
   const exercise_performance = mainPerformance
     ? mainPerformance.values.sort((a, b) => a.label.localeCompare(b.label))
     : [];
@@ -150,18 +166,26 @@ function analyzeTrainingRange(input = {}) {
   };
   result.summary = summarizeTrainingRange(result);
   result.guidance = buildTrainingGuidance({ goal: input.profile?.goal, profile: input.profile, frequency_per_week: input.planned_sessions_per_week, trends: result });
-  return result;
+  return summaryOnly ? { summary: result.summary, guidance: result.guidance } : result;
 }
 
-function buildReviewFirstTrainingDNA({ range = {}, planned_sessions_per_week, profile = null, previous_dna = null } = {}) {
+function buildTrainingReviewWindow({ range = {}, profile = null } = {}) {
   const records = Array.isArray(range.records) ? range.records : [];
   const dateStart = validDate(range.date_start) || range.dates?.[0] || validDate(records[0]?.record_date);
   const dateEnd = validDate(range.date_end) || range.dates?.[range.dates.length - 1] || validDate(records[records.length - 1]?.record_date) || dateStart;
   const reviewFacts = deriveReviewFacts({
-    records,
+    records: records.filter(record => !isRestDay(record)).map(record => {
+      const groups = trainingExerciseGroups(record);
+      const exercises = new Set(groups.map(group => group.exercise));
+      const [exercise] = exercises;
+      if (exercises.size !== 1 || !exercise) return record;
+      const load_kg = groups.reduce((max, group) => Math.max(max, numericWeight(`${group.weight}${group.unit}`)), 0);
+      return load_kg > 0 && !record.mixed_units ? { ...record, exercise, load_kg } : record;
+    }),
     date_start: dateStart,
     date_end: dateEnd,
     missing_dates: Array.isArray(range.missing_dates) ? range.missing_dates : [],
+    mixed_units: records.some(record => record.mixed_units),
     review_date: dateEnd,
     profile
   });
@@ -171,13 +195,12 @@ function buildReviewFirstTrainingDNA({ range = {}, planned_sessions_per_week, pr
     review_date: dateEnd || 'unknown',
     current_program: profile?.current_program || profile?.currentProgram || {}
   });
-  return extractTrainingDNA({
-    review_facts: reviewFacts,
-    decision: reviewDecision,
-    previousDNA: previous_dna,
-    plannedSessionsPerWeek: planned_sessions_per_week,
-    profile
-  });
+  return { window_id: `${dateStart || 'unknown'}/${dateEnd || 'unknown'}`, facts: reviewFacts,
+    decision: { ...reviewDecision.decision, validation: reviewDecision.validation } };
 }
 
-module.exports = { analyzeTrainingRange, buildReviewFirstTrainingDNA, weekStart };
+function buildReviewFirstTrainingDNA({ range, profile, previous_dna, windows } = {}) {
+  return extractTrainingDNA({ windows: windows ?? [buildTrainingReviewWindow({ range, profile })], previousDNA: previous_dna });
+}
+
+module.exports = { analyzeTrainingRange, buildReviewFirstTrainingDNA, buildTrainingReviewWindow, weekStart };

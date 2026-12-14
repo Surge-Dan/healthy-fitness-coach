@@ -42,7 +42,7 @@ function parseWeightKg(value) {
 
 function parseAerobicText(text) {
   const value = String(text ?? '');
-  const duration = value.match(/(?:time|时长|分钟|min)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(s|秒|m|min|分钟)?/i) || value.match(/(\d+(?:\.\d+)?)\s*分钟/i);
+  const duration = value.match(/(?:\btime\b|时长|分钟|\bmin\b)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(s|秒|min|m|分钟)?/i) || value.match(/(\d+(?:\.\d+)?)\s*分钟/i);
   const distance = value.match(/(\d+(?:\.\d+)?)\s*(km|公里|mile|英里)/i);
   const heartRate = value.match(/(\d+(?:\.\d+)?)\s*(?:bpm|心率)/i);
   return {
@@ -152,7 +152,13 @@ function extractTrainingDNA({ records = [], dateStart, dateEnd, generatedAt = ne
   const resistanceWeeks = new Set(resistance.map((session) => weekStart(session.date)).filter(Boolean)); const aerobicWeeks = new Set(aerobic.map((session) => weekStart(session.date)).filter(Boolean));
   const bodyDistribution = {}; resistance.forEach((session) => { if (session.body_part && session.sets !== undefined) bodyDistribution[session.body_part] = (bodyDistribution[session.body_part] || 0) + session.sets; });
   const totalResistanceVolume = resistance.reduce((sum, session) => sum + (session.volume_kg || 0), 0); const totalAerobicMinutes = aerobic.reduce((sum, session) => sum + (session.duration_min || 0), 0);
-  const denominatorWeeks = weekCountBetween(start, end) || weeks.size; const completedActive = active.filter((session) => session.completed !== false).length; const completionRate = planned && denominatorWeeks ? Number((completedActive / (planned * denominatorWeeks)).toFixed(3)) : undefined;
+  const denominatorWeeks = weekCountBetween(start, end) || weeks.size;
+  const explicitCompletion = active.filter((session) => session.completed === true);
+  const uniqueCompletedDates = new Set(explicitCompletion.map((session) => session.date));
+  const completionKnown = active.length > 0 && active.every((session) => session.completed !== undefined)
+    && uniqueCompletedDates.size === explicitCompletion.length && missingDates.length === 0;
+  const completionRate = planned && denominatorWeeks && completionKnown
+    ? Number((explicitCompletion.length / (planned * denominatorWeeks)).toFixed(3)) : undefined;
   const resistanceNames = [...new Set(resistance.map((session) => session.name))]; const aerobicNames = [...new Set(aerobic.map((session) => session.name))];
   const profileObject = profile && typeof profile === 'object' ? profile : null; const profileFacts = profileObject ? Object.entries(profileObject).filter(([, value]) => value !== undefined && value !== '').slice(0, 8).map(([key, value]) => `${key}=${String(value)}`) : [];
   const profileDimension = (facts, nextValidation) => facts.length ? { status: 'observed', confidence: 'low', facts, hypotheses: [], evidence: [], next_validation: nextValidation, unknown: false } : { status: 'no_data', confidence: 'none', facts: [], hypotheses: [], evidence: [], next_validation: nextValidation, unknown: true };
@@ -163,7 +169,7 @@ function extractTrainingDNA({ records = [], dateStart, dateEnd, generatedAt = ne
     resistance_response: dimension({ sessions: resistance, weekCount: resistanceWeeks.size, incomplete: missingDates.length > 0, hypothesis: resistance.length > 1 ? `阻力训练中${resistanceNames.slice(0, 2).join('、')}出现重复暴露；当前仅在有可比较结果时支持反应假设` : '当前阻力训练样本不足，暂不能判断稳定反应', nextValidation: '再收集至少2～3个复盘窗口，并尽量保持动作、负重、RPE和训练间隔可比', emptyUnknown: '需要至少2次阻力训练记录', measurement: (session) => ({ weight_kg: session.weight_kg, volume_kg: session.volume_kg, rpe: session.rpe, rir: session.rir }) }),
     aerobic_response: dimension({ sessions: aerobic, weekCount: aerobicWeeks.size, incomplete: missingDates.length > 0, hypothesis: aerobic.length > 1 ? `有氧训练中${aerobicNames.slice(0, 2).join('、')}出现重复暴露；当前仅在有可比较结果时支持反应假设` : '当前有氧训练样本不足，暂不能判断稳定反应', nextValidation: '再收集至少2～3个复盘窗口，并记录时长、距离、强度、心率或配速', emptyUnknown: '需要至少2次有氧训练记录', measurement: (session) => ({ duration_min: session.duration_min, distance_km: session.distance_km, avg_hr: session.avg_hr }) }),
     recovery_response: { status: 'no_data', confidence: 'none', facts: [], hypotheses: [], evidence: [], next_validation: '记录睡眠、压力、第二天状态和训练后疲劳后更新', unknown: true },
-    adherence: planned && denominatorWeeks ? { status: 'observed', confidence: 'low', facts: [`按${denominatorWeeks}个日历周计算，计划完成率约${Math.round((completionRate || 0) * 100)}%`], hypotheses: [], evidence: [], next_validation: '继续记录计划次数和实际完成次数，并补充缺失周', unknown: false } : { status: 'no_data', confidence: 'none', facts: [], hypotheses: [], evidence: [], next_validation: '提供计划训练频率或每周目标后更新', unknown: true },
+    adherence: completionRate !== undefined ? { status: 'observed', confidence: 'low', facts: [`按${denominatorWeeks}个日历周计算，已确认训练日与计划次数之比约${Math.round(completionRate * 100)}%`], hypotheses: [], evidence: [], next_validation: '将已确认训练日与计划任务核对，并补充缺失周', unknown: false } : { status: 'no_data', confidence: 'none', facts: [], hypotheses: [], evidence: [], next_validation: '核对计划频率及实际完成的训练任务后更新', unknown: true },
     risk_boundaries: { status: 'no_data', confidence: 'none', facts: [], hypotheses: [], evidence: [], next_validation: '持续记录疼痛、不适和动作限制；出现红旗时转专业评估', unknown: true }
   };
   const unknowns = Object.entries(dimensions).filter(([, value]) => value.unknown).map(([key]) => key);
@@ -271,7 +277,7 @@ function numberPresent(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function completePerformanceComparison(comparison, facts) {
+function completePerformanceComparison(comparison, points) {
   const ids = sourceIds(comparison?.source_record_ids);
   const direction = comparison?.direction || (comparison?.after > comparison?.before ? 'up' : comparison?.after < comparison?.before ? 'down' : 'flat');
   if (!ids.length || !numberPresent(comparison?.before) || !numberPresent(comparison?.after)) return { complete: false, dimension: 'resistance_response', ids, direction };
@@ -279,13 +285,12 @@ function completePerformanceComparison(comparison, facts) {
   const aerobic = numberPresent(comparison.duration_min) || numberPresent(comparison.distance_km)
     || /duration|distance|pace|speed|heart|hr|有氧|时长|距离|配速|心率/i.test(`${metric} ${comparison.exercise || ''}`);
   const dimension = aerobic ? 'aerobic_response' : 'resistance_response';
-  const points = pointMap(facts);
   const linked = ids.map((id) => points.get(id)).filter(Boolean);
   if (dimension === 'aerobic_response') {
     const complete = linked.length >= ids.length
       ? linked.every((point) => numberPresent(point.duration_min ?? point.duration) && numberPresent(point.distance_km ?? point.distance))
       : numberPresent(comparison.duration_min) && numberPresent(comparison.distance_km);
-    return { complete, dimension, ids, direction };
+    return { complete, dimension, ids, direction, subject: comparisonSubject(comparison, linked) };
   }
   const hasLoad = (point) => numberPresent(point.load_kg ?? point.weight_kg)
     || (numberPresent(point.value) && /load|weight|负重/i.test(String(point.metric || '')));
@@ -296,16 +301,24 @@ function completePerformanceComparison(comparison, facts) {
       && (numberPresent(point.rir) || numberPresent(point.rpe)))
     : (comparisonHasLoad
       && (numberPresent(comparison.rir) || numberPresent(comparison.rpe)));
-  return { complete, dimension, ids, direction };
+  return { complete, dimension, ids, direction, subject: comparisonSubject(comparison, linked) };
+}
+
+function comparisonSubject(comparison, points) {
+  const exercise = comparison.exercise || points[0]?.exercise;
+  const unit = comparison.unit || points[0]?.unit;
+  if (!exercise || !unit || unit === 'unknown') return null;
+  return JSON.stringify([exercise, comparison.metric, unit, points[0]?.equipment, points[0]?.sets]);
 }
 
 function reviewQuality(facts, decision) {
   const quality = facts.quality || facts.data_quality || {};
   const warnings = [...(quality.warnings || []), ...(facts.warnings || [])];
   const warningCodes = warnings.map((warning) => String(warning?.code ?? warning).toLowerCase());
-  const duplicateRecordIds = sourceIds(warnings.filter((warning) => warningCodes[warnings.indexOf(warning)] === 'duplicate_record').flatMap((warning) => warning.source_record_id));
+  const duplicateRecordIds = sourceIds(warnings.filter((_warning, index) => warningCodes[index] === 'duplicate_record').flatMap((warning) => warning.source_record_id));
   const ids = factsSourceIds(facts, decision);
-  const comparisons = (facts.performance?.comparisons || []).map((comparison) => completePerformanceComparison(comparison, facts));
+  const points = pointMap(facts);
+  const comparisons = (facts.performance?.comparisons || []).map((comparison) => completePerformanceComparison(comparison, points));
   const completeComparisons = comparisons.filter((comparison) => comparison.complete);
   const dimensionComparisons = {
     resistance_response: completeComparisons.filter((comparison) => comparison.dimension === 'resistance_response'),
@@ -340,24 +353,38 @@ function dimensionHypothesis(dimension, windows, decisions) {
   return inferred[0] || `${relevant}在复盘窗口中出现可比较结果；这只是候选规律，不能替代下一窗口验证。`;
 }
 
-function buildConsumedDimension(dimension, windows, decisions, quality, previousDimension) {
-  const comparableWindows = windows.filter((window) => reviewQuality(reviewFacts(window), reviewDecision(window)).dimensionComparisons[dimension]?.length);
-  const completeWindows = windows.filter((window) => reviewQuality(reviewFacts(window), reviewDecision(window)).complete);
+function buildConsumedDimension(dimension, windows, decisions, quality, qualities, previousDimension) {
+  const comparableWindows = qualities.filter(window => window.dimensionComparisons[dimension].length);
+  const completeWindows = qualities.filter(window => window.complete);
   const allComparisons = quality.comparisons.filter((comparison) => comparison.dimension === dimension && comparison.complete);
   if (previousDimension && !allComparisons.length) return previousDimension;
   const hasDimensionComparisons = quality.comparisons.some((comparison) => comparison.dimension === dimension);
   const hasData = windows.length > 0 && (allComparisons.length > 0 || comparableWindows.length > 0 || hasDimensionComparisons);
-  const hasEvidenceGap = windows.some((window) => {
-    const facts = reviewFacts(window); const windowQuality = reviewQuality(facts, reviewDecision(window));
-    return !windowQuality.complete || !windowQuality.dimensionComparisons[dimension]?.length;
-  });
+  const hasEvidenceGap = completeWindows.length !== windows.length || comparableWindows.length !== windows.length;
+  const comparableSubjects = new Map();
+  for (const window of comparableWindows) {
+    for (const subject of new Set(window.dimensionComparisons[dimension].map(point => point.subject).filter(Boolean))) {
+      comparableSubjects.set(subject, (comparableSubjects.get(subject) || 0) + 1);
+    }
+  }
+  const subjectDirections = new Map();
+  for (const { subject, direction } of allComparisons) {
+    const directions = subjectDirections.get(subject) || new Set();
+    directions.add(direction);
+    subjectDirections.set(subject, directions);
+  }
+  let corroboratedWindows = 0;
+  for (const [subject, count] of comparableSubjects) {
+    const directions = subjectDirections.get(subject);
+    if (!(directions?.has('up') && directions.has('down'))) corroboratedWindows = Math.max(corroboratedWindows, count);
+  }
   let status = 'no_data'; let confidence = 'none'; let evidenceStage = 'unknown';
   if (hasData) {
     status = 'observed'; confidence = 'low'; evidenceStage = 'observation';
-    if (comparableWindows.length >= 2 && completeWindows.length === windows.length && !quality.mixed_units && !quality.duplicate_record_ids.length) {
+    if (corroboratedWindows >= 2 && completeWindows.length === windows.length && !quality.mixed_units && !quality.duplicate_record_ids.length) {
       status = 'candidate'; confidence = 'medium'; evidenceStage = 'candidate_rule';
     }
-    if (comparableWindows.length >= 3 && completeWindows.length === windows.length && !quality.mixed_units && !quality.duplicate_record_ids.length) {
+    if (corroboratedWindows >= 3 && completeWindows.length === windows.length && !quality.mixed_units && !quality.duplicate_record_ids.length) {
       status = 'validated'; confidence = 'high'; evidenceStage = 'validated_rule';
     }
   }
@@ -384,9 +411,9 @@ function buildConsumedDimension(dimension, windows, decisions, quality, previous
   };
 }
 
-function buildConsumedRecoveryDimension(windows, previousDimension, globalQuality = {}) {
-  const completeWindows = windows.filter((window) => {
-    const facts = reviewFacts(window); const recovery = facts.recovery || {}; const windowQuality = reviewQuality(facts, reviewDecision(window));
+function buildConsumedRecoveryDimension(windows, qualities, previousDimension, globalQuality = {}) {
+  const completeWindows = windows.filter((window, index) => {
+    const recovery = reviewFacts(window).recovery || {}; const windowQuality = qualities[index];
     const observations = recovery.observations || [];
     return windowQuality.complete && !windowQuality.mixed_units && !windowQuality.duplicate_record_ids.length
       && recovery.status !== 'unknown' && observations.some((observation) => validDate(observation.date)
@@ -418,11 +445,11 @@ function consumeReviewEvidence(input = {}) {
   const previous = input.previousDNA || input.previous_dna || input.previous || {};
   const decisions = windows.map(reviewDecision);
   const qualities = windows.map((window) => reviewQuality(reviewFacts(window), reviewDecision(window)));
-  const allIds = []; const duplicateRecordIds = [];
+  const allIds = new Set(); const duplicateRecordIds = [];
   const evidenceLedger = qualities.map((quality, index) => {
     const uniqueIds = quality.source_record_ids.filter((id) => {
-      if (allIds.includes(id)) { duplicateRecordIds.push(id); return false; }
-      allIds.push(id); return true;
+      if (allIds.has(id)) { duplicateRecordIds.push(id); return false; }
+      allIds.add(id); return true;
     });
     duplicateRecordIds.push(...quality.duplicate_record_ids);
     return { window_id: windows[index]?.window_id || windows[index]?.id || `window-${index + 1}`, source_record_ids: uniqueIds, comparable_results: quality.completeComparisons.length, quality_status: quality.complete ? 'complete' : 'partial' };
@@ -446,9 +473,9 @@ function consumeReviewEvidence(input = {}) {
     adherence: unknownDimension(previous.dimensions?.adherence),
     risk_boundaries: unknownDimension(previous.dimensions?.risk_boundaries),
     ...(previous.dimensions || {}),
-    resistance_response: buildConsumedDimension('resistance_response', windows, decisions, { ...quality, comparisons: allComparisons, duplicate_record_ids: quality.duplicate_record_ids }, previous.dimensions?.resistance_response),
-    aerobic_response: buildConsumedDimension('aerobic_response', windows, decisions, { ...quality, comparisons: allComparisons, duplicate_record_ids: quality.duplicate_record_ids }, previous.dimensions?.aerobic_response),
-    recovery_response: buildConsumedRecoveryDimension(windows, previous.dimensions?.recovery_response, quality)
+    resistance_response: buildConsumedDimension('resistance_response', windows, decisions, { ...quality, comparisons: allComparisons }, qualities, previous.dimensions?.resistance_response),
+    aerobic_response: buildConsumedDimension('aerobic_response', windows, decisions, { ...quality, comparisons: allComparisons }, qualities, previous.dimensions?.aerobic_response),
+    recovery_response: buildConsumedRecoveryDimension(windows, qualities, previous.dimensions?.recovery_response, quality)
   };
   const revocations = input.revoked_dimensions || input.revocations || {};
   Object.keys(revocations).forEach((dimension) => {

@@ -39,7 +39,7 @@
 | 任务 | 必要信息 | 缺失时行为 |
 | --- | --- | --- |
 | `knowledge_question`、`safety_routing` | 无 | `ready`；安全任务先给出即时分流 |
-| `training_plan`、`training_system` | 目标、经验、每周天数、器械、伤病/医疗约束 | `ask`，仅列会改变安全或方案结构的字段 |
+| `training_plan`、`training_system` | 目标、经验、每周天数、每次可用时长、器械、伤病/医疗约束 | `ask`，仅列会改变安全或方案结构的字段 |
 | `training_review` | `records` | `ask` |
 | `xunji_analysis` | 已核对记录或已就绪连接器和明确日期范围 | 连接可读时返回 `read_pending`，缺日期时只问范围，需导入时才问记录 |
 | `today_workout` | 无强制结构字段 | 缺少执行上下文时 `assume`，并记录安全执行假设 |

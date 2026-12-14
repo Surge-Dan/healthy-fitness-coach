@@ -95,7 +95,10 @@ function buildCaseAssertions(root, evalCase, baselineIds, baselineDirectory) {
     assertions.push(assertion({
       id: 'plan_gap_contract',
       description: '新版为训练计划声明结构性必要字段和缺失时追问；旧快照没有该编排模块。',
-      current: evidence(root, path.join(currentBase, 'references', 'training-orchestrator.js'), ['training_plan', "'goal'", "'available_equipment'", "state: missing_fields.length > 0 ? 'ask' : 'ready'"]),
+      current: {
+        orchestration: evidence(root, path.join(currentBase, 'references', 'training-orchestrator.js'), ['training_plan', "'goal'", '...PROGRAM_STRUCTURE_FIELDS', "state: missing_fields.length > 0 ? 'ask' : 'ready'"]),
+        structure: evidence(root, path.join(currentBase, 'references', 'program-rules.js'), ['PROGRAM_STRUCTURE_FIELDS', "'available_equipment'", "'available_time_min'"])
+      },
       baseline: oldOrchestration
     }));
   }

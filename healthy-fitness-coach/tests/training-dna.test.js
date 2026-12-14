@@ -103,6 +103,19 @@ test('preserves declining comparison direction as counterevidence', () => {
   assert.doesNotMatch(dimension.counterevidence.join(' '), /没有足够反向结果/);
 });
 
+test('different movements or opposing directions do not corroborate a training rule', () => {
+  const windows = [reviewWindow('w1'), reviewWindow('w2'), reviewWindow('w3')];
+  for (const window of windows.slice(1)) {
+    window.facts.performance.comparisons[0].direction = 'down';
+  }
+  assert.equal(consumeReviewEvidence({ windows }).dimensions.resistance_response.status, 'observed');
+  for (const [index, window] of windows.entries()) {
+    window.facts.performance.comparisons[0].direction = 'up';
+    window.facts.performance.comparisons[0].exercise = `exercise-${index}`;
+  }
+  assert.equal(consumeReviewEvidence({ windows }).dimensions.resistance_response.status, 'observed');
+});
+
 test('gates recovery DNA on dated recovery results and preserves legacy dimensions', () => {
   const previous = { dimensions: { goal_constraints: { status: 'observed', confidence: 'low', facts: ['goal=耐力'] }, adherence: { status: 'supported', confidence: 'high' } } };
   const windows = [reviewWindow('w1'), reviewWindow('w2'), reviewWindow('w3')].map((window) => ({

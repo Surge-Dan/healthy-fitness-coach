@@ -53,7 +53,11 @@ test('portable checkpoint excludes credential fields and distinguishes stale/con
     const saved=saveCheckpoint(dir,c,{consent:true});
     assert.equal(JSON.parse(fs.readFileSync(saved.current_pointer)).checkpoint_id,c.checkpoint_id);
     const next=createCheckpoint({profile:{goal:'strength',persisted:true},program:{version:'v3'},updated_at:'2026-10-22',valid_until:'2026-11-22'});
-    saveCheckpoint(dir,next,{consent:true}); assert.ok(fs.existsSync(saved.snapshot_path));
+    saveCheckpoint(dir,next,{consent:true,expected_current_checkpoint_id:c.checkpoint_id});
+    assert.throws(()=>saveCheckpoint(dir,c,{consent:true}),/Checkpoint conflict/);
+    assert.throws(()=>saveCheckpoint(dir,next,{consent:true,expected_current_checkpoint_id:c.checkpoint_id}),/Current checkpoint changed/);
+    assert.equal(JSON.parse(fs.readFileSync(saved.current_pointer)).checkpoint_id,next.checkpoint_id);
+    assert.ok(fs.existsSync(saved.snapshot_path));
     assert.equal(JSON.parse(fs.readFileSync(saved.current_pointer)).checkpoint_id,next.checkpoint_id);
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });

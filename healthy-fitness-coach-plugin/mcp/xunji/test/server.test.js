@@ -462,7 +462,7 @@ test('service returns trend metrics alongside the cached training range', async 
   assert.ok(Array.isArray(result.trends.guidance.actions));
 });
 
-test('service persists versioned training DNA and returns an auditable diff', async () => {
+test('service persists consented training DNA and returns an auditable diff', async () => {
   let artifact = null;
   const service = createTrainingService({
     cache: memoryCache(),
@@ -471,15 +471,64 @@ test('service persists versioned training DNA and returns an auditable diff', as
     client: { async fetchDay(date) { return { records: [`${date},id:${date},卧推,1组,60kg,8次`] }; } },
     now: () => 123456
   });
-  const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02' });
+  const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02', persist: true });
   assert.equal(first.training_dna.version, 1);
   assert.equal(first.training_dna.persisted, true);
   assert.equal(artifact.version, 1);
-  const second = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02' });
+  const second = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02', persist: true });
   assert.equal(second.training_dna.version, 1);
   assert.equal(second.training_dna.previous_version, undefined);
   assert.deepEqual(second.training_dna.changes.changed_dimensions, []);
   assert.ok(Array.isArray(second.training_dna.changes.changed_dimensions));
+});
+
+test('separate consented review windows accumulate and an overlap supersedes old evidence', async () => {
+  let artifact;
+  const service = createTrainingService({ cache: memoryCache(),
+    credentialProvider: async () => 'SYNTHETIC_ACCOUNT_A',
+    dnaStore: { async get() { return artifact; }, async set(value) { artifact = value; } },
+    client: { async fetchDay(date) {
+      const load = 60 + Number(date.slice(-2));
+      return { records: [`${date},id:${date},胸部训练,1.卧推,1组,${load}kg,8次,rir:2,source:xunji`] };
+    } }
+  });
+  for (const [index, end] of [2, 4, 6].entries()) {
+    const dna = (await service.getTrainingDNA({ start_date: `2026-08-0${end - 1}`, end_date: `2026-08-0${end}`, persist: true })).training_dna;
+    assert.equal(dna.data_quality.windows_observed, index + 1);
+    assert.equal(dna.dimensions.resistance_response.status, ['observed', 'candidate', 'validated'][index]);
+  }
+  const corrected = (await service.getTrainingDNA({ start_date: '2026-08-02', end_date: '2026-08-03', persist: true })).training_dna;
+  assert.equal(corrected.data_quality.windows_observed, 2);
+  assert.equal(corrected.dimensions.resistance_response.status, 'candidate');
+});
+
+test('range stops upstream authentication failures while retaining valid cached dates', async () => {
+  const cache = memoryCache();
+  await cache.set('2026-07-02', { fetched_at: Date.UTC(2026, 7, 1), records: [], warnings: [] });
+  let requests = 0;
+  const service = createTrainingService({ cache, credentialProvider: async () => 'SYNTHETIC_ACCOUNT_A',
+    now: () => Date.UTC(2026, 7, 1),
+    client: { async fetchDay() { requests++; throw Object.assign(new Error(), { code: 'invalid_credentials' }); } }
+  });
+  const answer = await service.getTrainingRange({ start_date: '2026-07-01', end_date: '2026-07-03' });
+  assert.equal(requests, 1);
+  assert.equal(answer.cache_hits, 1);
+  assert.deepEqual(answer.missing_dates, ['2026-07-01', '2026-07-03']);
+  assert.equal(answer.partial, true);
+});
+
+test('light trends return the same summary and guidance without records or rendering', async () => {
+  const service = createTrainingService({ cache: memoryCache(), credentialProvider: async () => 'SYNTHETIC_ACCOUNT_A',
+    client: { async fetchDay(date) { return { records: [`${date},id:test,卧推,1.卧推,1组,60kg,8次,source:xunji`] }; } }
+  });
+  const params = { start_date: '2026-08-01', end_date: '2026-08-01' };
+  const full = await service.getTrainingTrends(params);
+  const summary = await service.getTrainingTrends({ ...params, detail: 'summary' });
+  assert.deepEqual(summary.summary.totals, full.trends.summary.totals);
+  assert.deepEqual(summary.guidance.actions, full.trends.guidance.actions);
+  assert.equal(summary.range.records, undefined);
+  assert.equal(summary.dashboard_html, undefined);
+  assert.equal(summary.range.cache_hits, 1);
 });
 
 test('concurrent identical analyses keep the latest saved DNA version', async () => {
@@ -491,8 +540,8 @@ test('concurrent identical analyses keep the latest saved DNA version', async ()
     credentialProvider: async () => 'SYNTHETIC_ACCOUNT_A',
     client: { async fetchDay(date) { return { records: [`${date},id:${date},卧推,1组,60kg,8次`] }; } }
   });
-  const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01' });
-  const changed = { start_date: '2026-08-01', end_date: '2026-08-02' };
+  const first = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01', persist: true });
+  const changed = { start_date: '2026-08-01', end_date: '2026-08-02', persist: true };
   const [second, repeated] = await Promise.all([service.getTrainingDNA(changed), service.getTrainingDNA(changed)]);
   assert.deepEqual([first, second, repeated].map((result) => result.training_dna.version), [1, 2, 2]);
   assert.equal(repeated.training_dna.persisted, true);
@@ -500,7 +549,7 @@ test('concurrent identical analyses keep the latest saved DNA version', async ()
   assert.deepEqual(artifact.history.map((entry) => entry.version), [1, 2]);
 });
 
-test('explicit DNA analysis-only request skips the DNA store and default still persists', async () => {
+test('DNA analysis reads or saves the DNA store only with explicit consent', async () => {
   let gets = 0;
   let saves = 0;
   const service = createTrainingService({
@@ -515,7 +564,8 @@ test('explicit DNA analysis-only request skips the DNA store and default still p
   assert.equal(provisional.training_dna.version, null);
   assert.equal(gets, 0);
   assert.equal(saves, 0);
-  assert.equal((await service.getTrainingDNA({ ...range, profile: { persisted: false } })).training_dna.persisted, true);
+  assert.equal((await service.getTrainingDNA(range)).training_dna.persisted, false);
+  assert.equal((await service.getTrainingDNA({ ...range, persist: true })).training_dna.persisted, true);
   assert.equal(saves, 1);
 });
 
@@ -527,8 +577,8 @@ test('failed DNA save reports the older saved version and leaves the new result 
     credentialProvider: async () => 'SYNTHETIC_ACCOUNT_A',
     client: { async fetchDay() { return { records: [] }; } }
   });
-  await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01' });
-  const calculated = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02' });
+  await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-01', persist: true });
+  const calculated = await service.getTrainingDNA({ start_date: '2026-08-01', end_date: '2026-08-02', persist: true });
   assert.equal(calculated.training_dna.persisted, false);
   assert.equal(calculated.training_dna.version, null);
   assert.equal(calculated.training_dna.saved_version, 1);

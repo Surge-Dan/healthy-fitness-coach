@@ -92,10 +92,38 @@ function assessResume(snapshot, { current_checkpoint_id, now = Date.now(), state
     ? { status: 'ready', next: 'continue_next_session' }
     : { status: 'confirm_current_state', next: 'confirm_current_symptoms_time_and_equipment' };
 }
-function saveCheckpoint(directory, snapshot, { consent = false } = {}) {
+function saveCheckpoint(directory, snapshot, { consent = false, expected_current_checkpoint_id } = {}) {
   if (consent !== true || snapshot.profile?.persisted !== true) throw new Error('Explicit persistence consent required');
   if (assessResume(snapshot).status === 'invalid') throw new Error('Invalid checkpoint');
   fs.mkdirSync(directory, { recursive: true });
+  const pointer = path.join(directory, 'CURRENT_TRAINING.json');
+  const lock = pointer + '.lock';
+  const owner = fs.openSync(lock, 'wx');
+  try {
+    fs.writeFileSync(owner, `${process.pid}\n`);
+    let current;
+    try { current = JSON.parse(fs.readFileSync(pointer, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (expected_current_checkpoint_id !== undefined
+      && expected_current_checkpoint_id !== (current?.checkpoint_id ?? null)) throw new Error('Current checkpoint changed');
+    if (current && current.checkpoint_id !== snapshot.checkpoint_id) {
+      const timezone = snapshot.timezone || DEFAULT_TIMEZONE;
+      const dateOnly = DATE_ONLY.test(current.updated_at) || DATE_ONLY.test(snapshot.updated_at);
+      const order = (value) => dateOnly
+        ? (DATE_ONLY.test(value) ? value : localDate(Date.parse(value), timezone)) : Date.parse(value);
+      const oldOrder = order(current.updated_at);
+      const newOrder = order(snapshot.updated_at);
+      if (newOrder < oldOrder || (newOrder === oldOrder && expected_current_checkpoint_id === undefined))
+        throw new Error('Checkpoint conflict with the current version');
+    }
+    return publishCheckpoint(directory, snapshot, pointer);
+  } finally {
+    fs.closeSync(owner);
+    fs.unlinkSync(lock);
+  }
+}
+
+function publishCheckpoint(directory, snapshot, pointer) {
   const filename = 'TRAINING_CHECKPOINT-' + snapshot.checkpoint_id + '.json';
   const target = path.join(directory, filename);
   try { fs.writeFileSync(target, JSON.stringify(snapshot, null, 2), { flag: 'wx' }); }
@@ -104,7 +132,6 @@ function saveCheckpoint(directory, snapshot, { consent = false } = {}) {
     const existing = JSON.parse(fs.readFileSync(target, 'utf8'));
     if (canonicalJson(existing) !== canonicalJson(snapshot)) throw new Error('Checkpoint conflict');
   }
-  const pointer = path.join(directory, 'CURRENT_TRAINING.json');
   const temporary = pointer + '.' + randomUUID() + '.tmp';
   try {
     fs.writeFileSync(temporary, JSON.stringify({ checkpoint_id: snapshot.checkpoint_id, file: filename, updated_at: snapshot.updated_at }));

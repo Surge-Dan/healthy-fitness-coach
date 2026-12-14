@@ -53,12 +53,17 @@ function parseOfficialXunjiRow(text) {
   if (tokens[0] && !/^train_time:/i.test(tokens[0])) title = tokens.shift();
   if (/^train_time:/i.test(tokens[0] || '')) train_time = tokens.shift().slice('train_time:'.length).trim();
   const groups = [];
+  let exercise;
   for (let index = 0; index < tokens.length - 2; index += 1) {
+    const movement = tokens[index].match(/^\d+\.\s*(.+)$/u);
+    if (movement && !/^\d+(?:\.\d+)?\s*(?:kg|lb|公斤|磅)$/iu.test(tokens[index])) {
+      exercise = movement[1].trim();
+    }
     const set = tokens[index].match(/^(\d+)\s*组$/i);
     const weight = tokens[index + 1].match(/^(\d+(?:\.\d+)?)\s*(kg|lb|公斤|磅)$/i);
     const reps = tokens[index + 2].match(/^(\d+)\s*次$/i);
     if (!set || !weight || !reps) continue;
-    groups.push({ sets: Number(set[1]), weight: Number(weight[1]), unit: weight[2], reps: Number(reps[1]) });
+    groups.push({ exercise, sets: Number(set[1]), weight: Number(weight[1]), unit: weight[2], reps: Number(reps[1]) });
     index += 2;
   }
   const total_reps = groups.reduce((sum, group) => sum + group.sets * group.reps, 0);
@@ -73,6 +78,7 @@ function parseOfficialXunjiRow(text) {
     ...(train_time ? { train_time } : {}),
     ...(title && /^(休息日|rest(?: day)?|off)$/i.test(title) ? { kind: 'rest_day' } : {}),
     ...(groups.length ? {
+      exercise_groups: groups,
       sets: groups.reduce((sum, group) => sum + group.sets, 0),
       reps: groups[0].reps,
       total_reps,
@@ -83,6 +89,11 @@ function parseOfficialXunjiRow(text) {
     } : {}),
     ...aerobic
   };
+}
+
+function trainingExerciseGroups(record) {
+  return record.exercise_groups ?? (typeof record.raw_text === 'string'
+    ? parseOfficialXunjiRow(record.raw_text).exercise_groups : undefined) ?? [];
 }
 
 function extractNotes(text) {
@@ -112,6 +123,10 @@ function parseTrainingRecords(rawRecords) {
     const name = tokenValue(raw_text, 'name');
     const data_source = sourceValue(raw_text);
     const notes = extractNotes(raw_text);
+    const effort = Object.fromEntries(['rir', 'rpe'].flatMap((field) => {
+      const value = raw_text.match(new RegExp(`(?:^|,)\\s*${field}\\s*:\\s*(\\d+(?:\\.\\d+)?)\\s*(?=,|$)`, 'i'))?.[1];
+      return value !== undefined && Number(value) <= 10 ? [[field, Number(value)]] : [];
+    }));
     const warnings = [];
     if (official.mixed_units) warnings.push('mixed_units');
     const known = /(?:id|train_time|name|date):/i.test(raw_text);
@@ -133,6 +148,8 @@ function parseTrainingRecords(rawRecords) {
       ...(official.duration_min !== undefined ? { duration_min: official.duration_min } : {}),
       ...(official.distance_km !== undefined ? { distance_km: official.distance_km } : {}),
       ...(official.avg_hr !== undefined ? { avg_hr: official.avg_hr } : {}),
+      ...(official.exercise_groups ? { exercise_groups: official.exercise_groups } : {}),
+      ...effort,
       ...(official.sets ? { sets: official.sets, reps: official.reps, total_reps: official.total_reps, ...(official.volume !== undefined ? { volume: official.volume } : {}), volume_unit: official.volume_unit, weight: official.weight } : (setRep ? { sets: Number(setRep[1]), reps: Number(setRep[2]) } : {})),
       ...(weight && !official.weight ? { weight: `${weight[1]}${weight[2]}` } : {}),
       parse_status,
@@ -154,4 +171,4 @@ function filterModelFacingRecords(records) {
   return filtered;
 }
 
-module.exports = { filterModelFacingRecords, parseTrainingRecords, sourceValue };
+module.exports = { filterModelFacingRecords, parseTrainingRecords, sourceValue, trainingExerciseGroups };

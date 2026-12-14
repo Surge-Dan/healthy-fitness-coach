@@ -12,7 +12,7 @@ const { filterModelFacingRecords, parseTrainingRecords } = require('./parser.js'
 const { assertDate } = require('./schemas.js');
 const { renderTrainingDashboardHtml } = require('./dashboard.js');
 const { buildVisualReportAssets } = require('./visual-report.js');
-const { analyzeTrainingRange, buildReviewFirstTrainingDNA } = require('./trends.js');
+const { analyzeTrainingRange, buildReviewFirstTrainingDNA, buildTrainingReviewWindow } = require('./trends.js');
 const { compareTrainingDNA } = require('./training-dna.js');
 const { matchesReturnedRecords, validateUpsertRecords } = require('./upsert.js');
 const { decodeXunjiResponse, XunjiClient } = require('./xunji-client.js');
@@ -20,11 +20,13 @@ const { decodeXunjiResponse, XunjiClient } = require('./xunji-client.js');
 const REFRESH_WINDOW_MS = 90_000;
 const MAX_RANGE_DAYS = 90;
 const MAX_TOTAL_RANGE_DAYS = 366 * 5;
+const SHANGHAI_CALENDAR = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+const ACCOUNT_READ_ERRORS = new Set(['missing_credentials', 'invalid_credentials', 'membership_required']);
 
 function currentShanghaiDate(time = Date.now()) {
-  const values = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(new Date(time)).reduce((result, part) => ({ ...result, [part.type]: part.value }), {});
+  const values = SHANGHAI_CALENDAR.formatToParts(new Date(time)).reduce((result, part) => ({ ...result, [part.type]: part.value }), {});
   return `${values.year}-${values.month}-${values.day}`;
 }
 
@@ -192,7 +194,7 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
     try { return await operation; } finally { pending.delete(pendingKey); }
   }
 
-  async function getTrainingDay({ date, refresh = false, credentialOverride = null } = {}) {
+  async function getTrainingDay({ date, refresh = false, credentialOverride = null, todayOverride, accountReadError } = {}) {
     try {
       assertDate(date);
       const credential = credentialOverride || await credentialProvider();
@@ -213,18 +215,19 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
           if (refresh && elapsed >= 0 && elapsed < REFRESH_WINDOW_MS) {
             return { error: toPublicError(Object.assign(new Error('rate limited'), { code: 'rate_limited', retry_after_seconds: (REFRESH_WINDOW_MS - elapsed) / 1000 })) };
           }
-          const todayDate = today ? today() : currentShanghaiDate(now());
+          const todayDate = todayOverride ?? (today ? today() : currentShanghaiDate(now()));
           const ageDays = (Date.parse(todayDate) - Date.parse(date)) / 86400000;
           const recentExpired = ageDays >= 0 && ageDays < 7 && elapsed >= 300000;
           if (!refresh && !recentExpired) return resultFromEntry(date, entry, true, discardedFetches);
         }
+        if (accountReadError) return { error: accountReadError };
         const refreshed = await fetchMissing(date, credential, store, key, version, snapshot);
         if (refreshed.superseded) {
           discardedFetches += 1;
           refresh = false;
           continue;
         }
-        if (entry && refreshed.error && !['missing_credentials', 'invalid_credentials', 'membership_required'].includes(refreshed.error.code)) {
+        if (entry && refreshed.error && !ACCOUNT_READ_ERRORS.has(refreshed.error.code)) {
           const fallback = resultFromEntry(date, entry, true, discardedFetches);
           fallback.warnings = [...fallback.warnings, 'refresh_failed_using_cache'];
           return fallback;
@@ -244,10 +247,14 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
     const aggregate = { cache_hits: 0, network_fetches: 0, dates, days: [], records: [], missing_dates: [], warnings: [], data_freshness: 'mixed', partial: false };
     let firstError = null;
     const todayDate = today ? today() : currentShanghaiDate(now());
+    const refreshDates = new Set(refresh_dates);
+    let accountReadError;
     for (const date of dates) {
-      const day = await getTrainingDay({ date, refresh: refresh_all || refresh_dates.includes(date) || (refresh_today && date === todayDate), credentialOverride: credential });
+      const day = await getTrainingDay({ date, refresh: refresh_all || refreshDates.has(date) || (refresh_today && date === todayDate),
+        credentialOverride: credential, todayOverride: todayDate, accountReadError });
       if (day.error) {
         if (!firstError) firstError = day.error;
+        if (ACCOUNT_READ_ERRORS.has(day.error.code)) accountReadError = day.error;
         aggregate.missing_dates.push(date);
         aggregate.warnings.push(`missing_date:${date}:${day.error.code}`);
         continue;
@@ -378,17 +385,24 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
     } catch (error) { return { error: toPublicError(error), outcome: 'unknown' }; }
   }
 
-  async function getTrainingTrends({ start_date, end_date, refresh_today = false, refresh_dates = [], refresh_all = false, planned_sessions_per_week, profile } = {}) {
+  async function getTrainingTrends({ start_date, end_date, refresh_today = false, refresh_dates = [], refresh_all = false, planned_sessions_per_week, profile, detail = 'full' } = {}) {
     const range = await getTrainingRange({ start_date, end_date, refresh_today, refresh_dates, refresh_all });
     if (range.error) return range;
-    const trends = analyzeTrainingRange({ ...range, planned_sessions_per_week, profile });
+    const summaryOnly = detail === 'summary';
+    const trends = analyzeTrainingRange({ ...range, planned_sessions_per_week, profile }, { summaryOnly });
+    if (summaryOnly) return { range: { start_date, end_date, cache_hits: range.cache_hits, network_fetches: range.network_fetches,
+      missing_dates: range.missing_dates, partial: range.partial, data_freshness: range.data_freshness,
+      oldest_fetch: range.days.reduce((oldest, day) => Math.min(oldest, day.fetched_at), Infinity),
+      latest_fetch: range.days.reduce((latest, day) => Math.max(latest, day.fetched_at), -Infinity),
+      stale_cache_dates: range.days.filter(day => day.warnings.includes('refresh_failed_using_cache')).map(day => day.date) }, ...trends };
     return { range, trends, dashboard_html: renderTrainingDashboardHtml({ range, trends }), visual_assets: buildVisualReportAssets({ trends }) };
   }
 
-  async function getTrainingDNAUnlocked({ start_date, end_date, refresh_today = false, refresh_dates = [], refresh_all = false, planned_sessions_per_week, profile, persist = true }, credential) {
+  async function getTrainingDNAUnlocked({ start_date, end_date, refresh_today = false, refresh_dates = [], refresh_all = false, profile, persist = false }, credential) {
     const range = await getTrainingRange({ start_date, end_date, refresh_today, refresh_dates, refresh_all, credentialOverride: credential });
     if (range.error) return range;
-    const current = buildReviewFirstTrainingDNA({ range, planned_sessions_per_week, profile, previous_dna: null });
+    const window = buildTrainingReviewWindow({ range, profile });
+    let current = buildReviewFirstTrainingDNA({ windows: [window] });
     let persisted = false;
     let version = null;
     let savedVersion;
@@ -396,6 +410,11 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
     let changes = { changed_dimensions: [], changes: [] };
     if (persist === true) {
       const prepareUpdate = (previous) => {
+        const priorWindows = Array.isArray(previous?.windows) ? previous.windows : [];
+        // A refreshed, overlapping observation supersedes prior evidence for those dates.
+        const windows = [...priorWindows.filter(({ facts }) => facts.data_range.end < start_date || facts.data_range.start > end_date), window]
+          .sort((a, b) => a.facts.data_range.end.localeCompare(b.facts.data_range.end)).slice(-3);
+        current = buildReviewFirstTrainingDNA({ windows });
         const comparable = (value) => JSON.stringify({ data_range: value?.data_range, data_quality: value?.data_quality, metrics: value?.metrics, dimensions: value?.dimensions, unknowns: value?.unknowns, warnings: value?.warnings });
         if (previous) {
           const stored = Number(previous.version);
@@ -410,7 +429,7 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
         version = (savedVersion || 0) + 1;
         const updated_at = now();
         const history = Array.isArray(previous?.history) ? previous.history.slice(-11) : [];
-        return { version, updated_at, training_dna: current, changes,
+        return { version, updated_at, training_dna: current, changes, windows,
           history: [...history, { version, updated_at, data_range: current.data_range, changes }] };
       };
       try {
@@ -436,7 +455,7 @@ function createTrainingService({ operationStore = null, cache = null, cacheFacto
   async function getTrainingDNA(args = {}) {
     let credential;
     try { credential = await credentialProvider(); } catch (error) { return { error: toPublicError(error) }; }
-    if (args.persist === false) return getTrainingDNAUnlocked(args, credential);
+    if (args.persist !== true) return getTrainingDNAUnlocked(args, credential);
     const lockKey = credentialFingerprint(credential);
     const previous = dnaPending.get(lockKey) || Promise.resolve();
     const operation = previous.catch(() => {}).then(() => getTrainingDNAUnlocked(args, credential));
@@ -483,15 +502,15 @@ function createMcpServer(options = {}) {
     annotations: { readOnlyHint: false }
   }, args => result(service.reconcileTrainingUpsert(args)));
   server.registerTool('xunji_get_training_trends', {
-    description: 'Analyze cached Xunji training range trends.',
-    inputSchema: { start_date: z.string(), end_date: z.string(), refresh_today: z.boolean().optional(), refresh_dates: z.array(z.string()).optional(), refresh_all: z.boolean().optional(), planned_sessions_per_week: z.number().finite().nonnegative().max(14).optional(), profile: z.record(z.string(), z.unknown()).optional() },
+    description: 'Analyze Xunji trends. Use detail=summary for conversation or detail=full for original records and visual artifacts.',
+    inputSchema: { start_date: z.string(), end_date: z.string(), refresh_today: z.boolean().optional(), refresh_dates: z.array(z.string()).optional(), refresh_all: z.boolean().optional(), planned_sessions_per_week: z.number().finite().nonnegative().max(14).optional(), profile: z.record(z.string(), z.unknown()).optional(), detail: z.enum(['full', 'summary']).optional() },
     annotations: { readOnlyHint: true }
-  }, ({ start_date, end_date, refresh_today, refresh_dates, refresh_all, planned_sessions_per_week, profile }) => result(service.getTrainingTrends({ start_date, end_date, refresh_today, refresh_dates, refresh_all, planned_sessions_per_week, profile })));
+  }, args => result(service.getTrainingTrends(args)));
   server.registerTool('xunji_extract_training_dna', {
-    description: 'Extract training DNA without changing Xunji records. Saves local DNA history by default. Set persist to false to skip DNA history; ordinary day-cache reads and refreshes still apply.',
+    description: 'Extract training DNA without changing Xunji records. Set persist=true only with explicit consent to update local DNA history. Day caching is independent.',
     inputSchema: { start_date: z.string(), end_date: z.string(), refresh_today: z.boolean().optional(), refresh_dates: z.array(z.string()).optional(), refresh_all: z.boolean().optional(), planned_sessions_per_week: z.number().finite().nonnegative().max(14).optional(), profile: z.record(z.string(), z.unknown()).optional(), persist: z.boolean().optional() },
     annotations: { readOnlyHint: false }
-  }, (args) => result(service.getTrainingDNA(args)));
+  }, (args) => result(service.getTrainingDNA({ ...args, persist: args.persist === true })));
   return { server, service };
 }
 

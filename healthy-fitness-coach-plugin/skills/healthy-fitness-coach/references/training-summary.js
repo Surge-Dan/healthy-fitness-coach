@@ -24,11 +24,11 @@ function summarizeTrainingRange(trends = {}) {
   const summaryWarnings = Array.isArray(trends.warnings) ? trends.warnings : [];
   const hasMixedUnits = Boolean(dnaQuality.mixed_units || trends.mixed_units
     || summaryWarnings.some((warning) => String(warning?.code ?? warning).toLowerCase() === 'mixed_units'));
-  const partial = !empty && (missing.length > 0 || ['mixed', 'unknown'].includes(trends.data_freshness)
-    || finite(trends.parse_warnings) > 0 || finite(dnaQuality.warning_count ?? trends.warning_count) > 0 || hasMixedUnits);
+  const partial = missing.length > 0 || finite(trends.parse_warnings) > 0
+    || finite(dnaQuality.warning_count ?? trends.warning_count) > 0 || hasMixedUnits;
   return {
     period: { start: trends.date_start || null, end: trends.date_end || null },
-    headline_code: empty ? 'no_data' : partial ? 'partial_data' : trainingDays >= 3 ? 'consistent_training' : 'restart_gently',
+    headline_code: partial ? 'partial_data' : empty ? 'no_data' : trainingDays >= 3 ? 'consistent_training' : 'restart_gently',
     totals: {
       training_days: trainingDays,
       sessions: records,
@@ -47,7 +47,7 @@ function summarizeTrainingRange(trends = {}) {
     },
     evidence_ledger: evidenceLedger,
     data_quality: {
-      status: empty ? 'empty' : partial ? 'partial' : 'complete',
+      status: partial ? 'partial' : empty ? 'empty' : 'complete',
       missing_dates: missing,
       freshness: trends.data_freshness || 'unknown',
       parse_warnings: finite(trends.parse_warnings),

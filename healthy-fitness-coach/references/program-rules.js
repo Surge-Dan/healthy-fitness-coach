@@ -235,6 +235,8 @@ function renderCurrentProgram(plan, template) {
   return template.replace(/\{\{([a-z0-9_]+)\}\}/giu, (placeholder, key) => textOrUnknown(plan.current_program[key]));
 }
 
+const PROGRAM_STRUCTURE_FIELDS = ['training_days_per_week', 'available_equipment', 'injury_or_medical_constraints', 'available_time_min'];
+
 function compileProgramRules(input = {}) {
   const safetyRisk = classifySafetyRisk(input);
   if (safetyRisk.classification === 'blocked') {
@@ -249,7 +251,7 @@ function compileProgramRules(input = {}) {
   const profile = normalizeAthleteProfile(input);
   const structure = selectProgramStructure(profile);
   const budget = buildSessionBudget({ durationMinutes: profile.available_time_min, experience: profile.experience_level });
-  const missingFields = ['training_days_per_week', 'available_time_min', 'available_equipment', 'injury_or_medical_constraints']
+  const missingFields = PROGRAM_STRUCTURE_FIELDS
     .filter((field) => !Object.hasOwn(profile, field));
   const requiresCustomStructure = ['invalid_frequency', 'custom_structure_required'].includes(structure.kind);
   const infeasibleDuration = !budget.feasible && budget.unknown_duration === false;
@@ -296,6 +298,7 @@ function compileProgramRules(input = {}) {
 
 module.exports = {
   MINIMUM_SESSION_MINUTES,
+  PROGRAM_STRUCTURE_FIELDS,
   selectProgramStructure,
   buildSessionBudget,
   defaultIntensityRules,

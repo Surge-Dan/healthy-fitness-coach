@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { analyzeTrainingRange } = require('../src/trends.js');
+const { parseTrainingRecords } = require('../src/parser.js');
 
 test('trend analysis aggregates sessions, volume, weekly frequency, and exercises', () => {
   const result = analyzeTrainingRange({
@@ -50,6 +51,31 @@ test('trend analysis exposes dated main-exercise performance without inventing v
     { label: '2026-08-01', value: 60, value_type: 'weight_kg' },
     { label: '2026-08-02', value: 62.5, value_type: 'weight_kg' }
   ]);
+});
+
+test('official workout order and timestamps do not change movement or aerobic metrics', () => {
+  const dates = ['2026-08-01', '2026-08-02'];
+  const records = parseTrainingRecords([
+    `${dates[0]},id:a,胸部训练,train_time:1785580200000-1785583800000,1.卧推,1组,60kg,10次,2.飞鸟,1组,20kg,10次`,
+    `${dates[1]},id:b,胸部训练,train_time:1785666600000-1785670200000,1.飞鸟,1组,20kg,10次,2.卧推,1组,60kg,10次`
+  ]);
+  delete records[1].exercise_groups; // Cache created before this parser version.
+  const result = analyzeTrainingRange({ dates, records, planned_sessions_per_week: 2 });
+  const expectedLoad = { 卧推: 60, 飞鸟: 20 }[result.exercise_performance_exercise];
+  assert.ok(expectedLoad);
+  assert.deepEqual(result.exercise_performance.map(point => point.value), [expectedLoad, expectedLoad]);
+  assert.equal(result.estimated_volume, 1600);
+  assert.equal(result.summary.totals.aerobic_minutes, 0);
+  assert.equal(result.summary.adherence.known, false);
+});
+
+test('a performance curve keeps workload and load as separate metrics', () => {
+  const result = analyzeTrainingRange({ records: [
+    { record_date: '2026-08-01', title: 'Press', weight: '60kg', sets: 2 },
+    { record_date: '2026-08-02', title: 'Press', volume: 1200, sets: 2 }
+  ] });
+  assert.equal(result.exercise_performance.length, 1);
+  assert.equal(result.exercise_performance[0].value_type, result.exercise_performance_value_type);
 });
 
 test('trend analysis normalizes lb and kg before comparing main-exercise performance', () => {
