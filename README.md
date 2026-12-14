@@ -34,10 +34,10 @@ Healthy Fitness Coach不是只服务于“健身房撸铁”。它按训练目�
 
 ## 给新用户：只需要说一句话
 
-直接把这句话发给 Agent。
+直接把这句话发给Agent。
 
 ```text
-安装健身私教 Skill https://github.com/Surge-Dan/healthy-fitness-coach/tree/main/healthy-fitness-coach
+帮我安装这个Skill：https://github.com/Surge-Dan/healthy-fitness-coach/tree/main/healthy-fitness-coach
 ```
 
 如果你已经在使用训记：
@@ -46,7 +46,7 @@ Healthy Fitness Coach不是只服务于“健身房撸铁”。它按训练目�
 我想连接训记。
 ```
 
-Agent 先检查连接能力。Windows 本地 Plugin 在受保护入口配置凭据，不要在聊天或截图中提交 API Key。仅用手机时，可以手动导入训记文本、文件或截图，先核对日期、单位和组次。自动读取或写回需要 Windows 上的训记 Plugin。
+Agent先检查连接能力。Windows本地Plugin在受保护入口配置凭据，不要在聊天或截图中提交API密钥。仅用手机时，可以手动导入训记文本、文件或截图，先核对日期、单位和组次。自动读取或写回需要Windows上的训记Plugin。
 
 连接成功后可以继续说：
 
